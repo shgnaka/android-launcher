@@ -11,6 +11,7 @@ pub struct TouchInput {
     fingers: std::collections::HashSet<u64>,
     origin: Option<(Pos2, f64)>,
     blocked: bool,
+    navigation_blocked: bool,
     long_fired: bool,
 }
 
@@ -23,6 +24,9 @@ impl TouchInput {
         ctx.data_mut(|d| d.remove::<Pos2>(egui::Id::new("touch-long-press")));
         let now = input.time.unwrap_or_else(|| ctx.input(|i| i.time));
         let mut ended = false;
+        if self.fingers.is_empty() {
+            self.navigation_blocked = false;
+        }
         for event in &input.events {
             if let egui::Event::Touch { id, pos, phase, .. } = event {
                 match phase {
@@ -35,6 +39,7 @@ impl TouchInput {
                         self.fingers.insert(id.0);
                         if self.fingers.len() > 1 {
                             self.blocked = true;
+                            self.navigation_blocked = true;
                         }
                     }
                     egui::TouchPhase::Move => {
@@ -99,6 +104,11 @@ impl TouchInput {
             self.clear_pointer_next_frame = true;
             ctx.request_repaint();
         }
+    }
+
+    /// Keep navigation cancelled until the multi-finger gesture has ended.
+    pub fn navigation_blocked(&self) -> bool {
+        self.navigation_blocked
     }
 }
 

@@ -281,7 +281,7 @@ impl Launcher {
                 }),
             )
         });
-        if cancelled {
+        if cancelled || self.touch_input.navigation_blocked() {
             self.gesture_start = None;
             return;
         }
@@ -739,7 +739,8 @@ impl Launcher {
             .auto_shrink([false, false])
             .id_salt("drawer-list")
             .drag_to_scroll(true);
-        if changed || std::mem::take(&mut self.reset_drawer_scroll) {
+        let reset_scroll = std::mem::take(&mut self.reset_drawer_scroll);
+        if changed || reset_scroll {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         let output = scroll.show(ui, |ui| {
@@ -1653,6 +1654,94 @@ mod tests {
         );
         assert!(!launcher.drawer_open);
         assert!(launcher.query.is_empty());
+    }
+
+    #[test]
+    fn a_second_finger_cancels_drawer_navigation_until_release() {
+        for (starts_open, start, end) in [
+            (false, egui::pos2(180., 650.), egui::pos2(180., 470.)),
+            (true, egui::pos2(180., 250.), egui::pos2(180., 450.)),
+        ] {
+            let ctx = egui::Context::default();
+            let mut launcher = test_launcher(&ctx, many_apps(200));
+            if starts_open {
+                launcher.open_drawer();
+            }
+            for _ in 0..30 {
+                let _ = frame(&mut launcher, &ctx);
+            }
+            let touch = |id, phase, pos| egui::Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(id),
+                phase,
+                pos,
+                force: None,
+            };
+            let pointer = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let size = Vec2::new(420., 860.);
+            let second = start + Vec2::new(40., 0.);
+            let _ = phone_frame(
+                &mut launcher,
+                &ctx,
+                size,
+                vec![
+                    touch(1, egui::TouchPhase::Start, start),
+                    egui::Event::PointerMoved(start),
+                    pointer(start, true),
+                ],
+            );
+            for event in [
+                touch(2, egui::TouchPhase::Start, second),
+                touch(2, egui::TouchPhase::End, second),
+            ] {
+                let _ = phone_frame(&mut launcher, &ctx, size, vec![event]);
+            }
+            let _ = phone_frame(
+                &mut launcher,
+                &ctx,
+                size,
+                vec![
+                    touch(1, egui::TouchPhase::Move, end),
+                    egui::Event::PointerMoved(end),
+                ],
+            );
+            let _ = phone_frame(
+                &mut launcher,
+                &ctx,
+                size,
+                vec![
+                    touch(1, egui::TouchPhase::End, end),
+                    pointer(end, false),
+                    egui::Event::PointerGone,
+                ],
+            );
+            assert_eq!(launcher.drawer_open, starts_open);
+
+            // A new single-pointer gesture still works in either direction.
+            let _ = frame(&mut launcher, &ctx);
+            swipe(&mut launcher, &ctx, start, end);
+            assert_ne!(launcher.drawer_open, starts_open);
+        }
+    }
+
+    #[test]
+    fn opening_drawer_consumes_scroll_reset_even_if_results_changed() {
+        let ctx = egui::Context::default();
+        let mut launcher = test_launcher(&ctx, many_apps(200));
+        let _ = frame(&mut launcher, &ctx);
+        launcher.open_drawer();
+        assert!(launcher.searched_query.is_none());
+        let _ = frame(&mut launcher, &ctx);
+        assert_eq!(launcher.searched_query.as_deref(), Some(""));
+        assert!(
+            !launcher.reset_drawer_scroll,
+            "a simultaneous search rebuild must not leave a reset for the next frame"
+        );
     }
 
     #[test]
