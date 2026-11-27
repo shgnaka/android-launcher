@@ -77,6 +77,15 @@ CARGO_APK_RELEASE_KEYSTORE="$PWD/.local/android/debug.keystore" \
 CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android cargo apk build --release --lib
 ```
 
+### GitHub Actions の署名付き APK
+
+`Quiet Android APK` は PR ではテストのみ、`main` の push または `main` を選んだ手動実行ではテスト後に ARM64 APK を作成します。配布ファイル (`quiet-launcher-arm64.apk` と `SHA256SUMS`) は実行結果の Artifacts に14日間だけ置き、GitHub Releases には公開しません。成果物の閲覧範囲にはリポジトリの公開設定が適用されるため、署名付き配布はプライベートリポジトリでのみ実行されます。
+
+- Actions Secrets: `QUIET_SIGNING_KEYSTORE_B64` (単一の鍵を含むキーストア。PKCS12 推奨)、`QUIET_SIGNING_STORE_PASSWORD`。鍵のパスワードが別の場合のみ `QUIET_SIGNING_KEY_PASSWORD`。
+- Actions Variable: `QUIET_SIGNING_CERT_SHA256` (証明書の SHA-256 指紋、コロンなしの16進数64桁)。APK の署名が一致しなければアップロードしません。
+
+アプリ ID は `dev.quiet.launcher` です。既存 APK と署名が異なる場合、旧版への上書きは Android に拒否されます。設定のエクスポート機能はなく、アンインストールすると設定は失われます。切り替え後の上書き更新には、同じ CI 署名鍵と同じアプリ ID、より大きい versionCode を使ってください。
+
 デスクトップで画面と検索を確認する場合:
 
 ```sh

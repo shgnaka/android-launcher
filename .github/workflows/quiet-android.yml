@@ -1,0 +1,77 @@
+name: Quiet Android APK
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt
+          rustup override set 1.88.0
+      - name: Test
+        run: |
+          cargo fmt --package quiet-launcher --check
+          cargo test --locked --lib --features android-check
+          cargo test --locked --features android-check --test nov16_contract --test nov16_ui --test overflow_notice
+
+  arm64:
+    needs: tests
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require private artifact access
+        if: github.event.repository.private != true
+        run: |
+          echo '::error::Signed Quiet APKs may only be uploaded from a private repository.'
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install build tools
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          rustup toolchain install 1.88.0 --profile minimal --target aarch64-linux-android
+          rustup override set 1.88.0
+          cargo install cargo-apk --version 0.10.0 --locked
+      - name: Assemble arm64 release APK with disposable build key
+        run: |
+          set -euo pipefail
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/quiet-ci-placeholder.p12"
+          export CARGO_APK_RELEASE_KEYSTORE_PASSWORD=throwaway-ci-only
+          keytool -genkeypair -storetype PKCS12 -keystore "$CARGO_APK_RELEASE_KEYSTORE" \
+            -storepass:env CARGO_APK_RELEASE_KEYSTORE_PASSWORD -alias placeholder \
+            -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=Quiet CI placeholder'
+          cargo run --locked --no-default-features --example build_launcher -- --arm64
+      - name: Sign and verify distributable
+        env:
+          QUIET_SIGNING_KEYSTORE_B64: ${{ secrets.QUIET_SIGNING_KEYSTORE_B64 }}
+          QUIET_SIGNING_STORE_PASSWORD: ${{ secrets.QUIET_SIGNING_STORE_PASSWORD }}
+          QUIET_SIGNING_KEY_PASSWORD: ${{ secrets.QUIET_SIGNING_KEY_PASSWORD }}
+          QUIET_SIGNING_CERT_SHA256: ${{ vars.QUIET_SIGNING_CERT_SHA256 }}
+        run: bash .github/scripts/quiet-sign-apk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quiet-android-arm64-${{ github.sha }}
+          path: |
+            dist/quiet-launcher-arm64.apk
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
