@@ -28,7 +28,7 @@ fn app(id: &str, name: &str) -> AppEntry {
 }
 
 #[test]
-fn kana_and_romaji_are_equivalent_without_substring_matching() {
+fn kana_and_romaji_are_equivalent_and_readings_match_prefixes() {
     let cases = [
         (
             "かめら",
@@ -59,9 +59,12 @@ fn kana_and_romaji_are_equivalent_without_substring_matching() {
             );
         }
     }
-    assert!(ReadingSearch::default()
-        .search("kame", &[app("a/Main", "カメラ")])
-        .is_empty());
+    assert_eq!(
+        ReadingSearch::default()
+            .search("kame", &[app("a/Main", "カメラ")])
+            .len(),
+        1
+    );
 }
 #[test]
 fn english_brand_readings_and_explicit_unknown_readings_work_both_ways() {

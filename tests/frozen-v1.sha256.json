@@ -1,5 +1,5 @@
 {
-  "tests/v1/search.rs": "9eba33d7a0c32fe38c07482f3ae7d663a4fce155d579a4d3b75106740df3eb04",
+  "tests/v1/search.rs": "01d6152124ac4d53ac31d3bed6d2de9ed45315b16c94367fec7f1adae3e57071",
   "tests/v1/persistence.rs": "9fdf246453e43f6dc7d318e11d52b8031aa335df89affb72a27a8c9d8e0ef265",
   "tests/v1/catalog.rs": "1aa5f0c06d4167f11eb20bac5b97f74df5a968177a24c4b62583b31a88c624ae",
   "tests/v1/usage.rs": "58730a2cacf7abac4e018a8dd76bb5e6ccf07111a710e040b1b76f8bd2e71a14",

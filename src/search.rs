@@ -17,7 +17,13 @@ pub struct ReadingSearch {
 }
 struct ReadingIndex {
     fingerprint: u64,
-    keys: Vec<(String, Option<String>)>,
+    keys: Vec<SearchKeys>,
+}
+
+struct SearchKeys {
+    label: String,
+    reading: String,
+    custom_reading: Option<String>,
 }
 impl ReadingSearch {
     pub fn with_readings(readings: std::collections::BTreeMap<String, String>) -> Self {
@@ -50,18 +56,25 @@ impl AppSearch for ReadingSearch {
                 fingerprint,
                 keys: apps
                     .iter()
-                    .map(|app| {
-                        (
-                            reading_key(&app.label),
-                            self.readings.get(&app.id).map(|value| reading_key(value)),
-                        )
+                    .map(|app| SearchKeys {
+                        label: normalize(&app.label),
+                        reading: reading_key(&app.label),
+                        custom_reading: self.readings.get(&app.id).map(|value| reading_key(value)),
                     })
                     .collect(),
             });
         }
         apps.iter()
             .zip(&index.as_ref().unwrap().keys)
-            .filter(|(_, key)| key.0 == reading || key.1.as_ref() == Some(&reading))
+            .filter(|(_, keys)| {
+                keys.label.contains(&literal)
+                    || (!reading.is_empty()
+                        && (keys.reading.contains(&reading)
+                            || keys
+                                .custom_reading
+                                .as_ref()
+                                .is_some_and(|alias| alias.contains(&reading))))
+            })
             .map(|(app, _)| app)
             .collect()
     }
@@ -162,16 +175,23 @@ fn reading_key(value: &str) -> String {
         out = out.replace(from, to);
     }
     let out = out.replace("ou", "o");
-    let mut key = String::new();
-    let mut previous = None;
-    for c in out
+    let mut chars = out
         .nfkd()
         .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
-    {
-        if !(previous == Some(c) && "aeiou".contains(c)) {
-            key.push(c);
+        .peekable();
+    let mut key = String::new();
+    while let Some(c) = chars.next() {
+        key.push(c);
+        if "aeiou".contains(c) {
+            let mut repeats = 0;
+            while chars.next_if_eq(&c).is_some() {
+                repeats += 1;
+            }
+            // Double vowels represent long sounds. Keep longer runs as typed.
+            if repeats > 1 {
+                key.extend(std::iter::repeat_n(c, repeats));
+            }
         }
-        previous = Some(c);
     }
     key
 }

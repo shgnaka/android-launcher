@@ -25,20 +25,29 @@ equivalent!(
 equivalent!(gmail, "Gmail", ["じーめーる", "ジーメール", "jiimeeru"]);
 equivalent!(google, "Google", ["ぐーぐる", "グーグル", "guuguru"]);
 #[test]
-fn partial_match_does_not_launch_or_select_a_prefix() {
+fn prefix_and_infix_matches_cover_labels_and_readings() {
     for (label, q) in [
         ("カメラ", "kame"),
         ("カメラアプリ", "カメラ"),
         ("Camera Tools", "camera"),
-        ("App2", "App3"),
-        ("A-B", "AB"),
+        ("Camera Tools", "ｍｅｒａ"),
+        ("カメラ", "めら"),
+        ("Chrome", "ろーむ"),
+        ("YouTube", "you"),
     ] {
-        assert!(
-            ReadingSearch::default()
-                .search(q, &[app("a/Main", label)])
-                .is_empty(),
+        assert_eq!(
+            ids(ReadingSearch::default().search(q, &[app("a/Main", label)])),
+            vec!["a/Main"],
             "{label}: {q}"
         );
+    }
+}
+#[test]
+fn unrelated_text_and_empty_reading_keys_do_not_match() {
+    for (label, query) in [("App2", "App3"), ("A-B", "AB"), ("Camera", "ー")] {
+        assert!(ReadingSearch::default()
+            .search(query, &[app("a/Main", label)])
+            .is_empty());
     }
 }
 #[test]
@@ -53,7 +62,7 @@ fn duplicate_names_and_readings_keep_all_identities() {
                 app("c/Main", "Camera Tools")
             ]
         )),
-        vec!["a/Main", "b/Main", "a/Other"]
+        vec!["a/Main", "b/Main", "a/Other", "c/Main"]
     );
 }
 #[test]
@@ -74,7 +83,7 @@ fn empty_and_blank_queries_preserve_all_identities() {
 fn custom_reading_adds_a_key_without_removing_original_name() {
     let e =
         ReadingSearch::with_readings(BTreeMap::from([("custom/Main".into(), "ほげほげ".into())]));
-    for q in ["UnknownBrand", "ホゲホゲ", "hogehoge"] {
+    for q in ["UnknownBrand", "ホゲホゲ", "hogehoge", "hoge", "げほ"] {
         assert_eq!(
             ids(e.search(
                 q,
