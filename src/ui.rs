@@ -766,7 +766,8 @@ impl Launcher {
             .auto_shrink([false, false])
             .id_salt("drawer-list")
             .drag_to_scroll(true);
-        if changed || std::mem::take(&mut self.reset_drawer_scroll) {
+        let reset_scroll = std::mem::take(&mut self.reset_drawer_scroll);
+        if changed || reset_scroll {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         let output = scroll.show(ui, |ui| {
@@ -815,12 +816,14 @@ impl Launcher {
         self.scrolling = output.state.velocity().y.abs() > 1.0;
         self.scroll_offset = output.state.offset.y;
         // Keep the inline field mounted while scrolling; only dismiss its IME.
-        if ui.input(|input| input.pointer.primary_down() && input.pointer.delta().y < -2.0)
-            && output.inner_rect.contains(
-                ui.input(|input| input.pointer.interact_pos())
-                    .unwrap_or_default(),
-            )
-        {
+        if ui.input(|input| {
+            input.pointer.primary_down()
+                && input.pointer.delta().y < -2.0
+                && input
+                    .pointer
+                    .press_origin()
+                    .is_some_and(|pos| output.inner_rect.contains(pos))
+        }) {
             self.platform.dismiss_keyboard();
         }
     }

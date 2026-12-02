@@ -46,6 +46,27 @@ struct JavaState {
     error: Option<String>,
 }
 
+impl JavaState {
+    fn stop_search_editing(&mut self) {
+        self.search_editing = false;
+        self.search_had_ime = false;
+        self.search_focus_attempts = 0;
+    }
+
+    fn search_ime_closed(&mut self, visible: bool) -> bool {
+        // Insets can still show the IME for several frames after a scroll hides it.
+        if !self.search_editing {
+            return false;
+        }
+        if visible {
+            self.search_had_ime = true;
+            self.search_focus_attempts = 0;
+            return false;
+        }
+        self.search_had_ime
+    }
+}
+
 #[derive(Clone)]
 pub struct AndroidPlatform {
     media: Arc<Mutex<media_bridge::State>>,
@@ -713,8 +734,7 @@ impl Platform for AndroidPlatform {
                         env.call_method(popup.as_obj(), "dismiss", "()V", &[])?;
                     }
                     state.search_visible = false;
-                    state.search_editing = false;
-                    state.search_had_ime = false;
+                    state.stop_search_editing();
                     this.ime_bottom.store(0, Ordering::Relaxed);
                     return Ok(());
                 };
@@ -968,13 +988,12 @@ impl Platform for AndroidPlatform {
                 }
                 let popup = state.search_popup.as_ref().unwrap().as_obj();
                 if !env.call_method(popup, "isShowing", "()Z", &[])?.z()? {
-                    let key = if state.search_had_ime {
-                        "search_blurred"
-                    } else {
+                    let key = if state.search_editing && !state.search_had_ime {
                         "home"
+                    } else {
+                        "search_blurred"
                     };
-                    state.search_editing = false;
-                    state.search_had_ime = false;
+                    state.stop_search_editing();
                     state.text_result = Some((key.into(), state.search_text.clone()));
                     return Ok(());
                 }
@@ -999,15 +1018,11 @@ impl Platform for AndroidPlatform {
                         ],
                     )?;
                 }
-                if state.search_had_ime && !ime_visible {
+                if state.search_ime_closed(ime_visible) {
+                    state.stop_search_editing();
                     blur_search(env, &state)?;
-                    state.search_editing = false;
-                    state.search_had_ime = false;
                     state.text_result = Some(("home".into(), String::new()));
                     return Ok(());
-                } else if ime_visible {
-                    state.search_had_ime = true;
-                    state.search_focus_attempts = 0;
                 }
                 if let Some(edit) = &state.search_edit {
                     let text = env
@@ -1033,13 +1048,13 @@ impl Platform for AndroidPlatform {
             let _ = this.jni(|env, activity| {
                 let mut state = this.state.lock().unwrap();
                 if state.search_editing {
-                    if let Some(edit) = &state.search_edit {
-                        hide_keyboard(env, activity, edit.as_obj())?;
-                    }
+                    state.stop_search_editing();
+                    let hide = match &state.search_edit {
+                        Some(edit) => hide_keyboard(env, activity, edit.as_obj()),
+                        None => Ok(()),
+                    };
                     blur_search(env, &state)?;
-                    state.search_editing = false;
-                    state.search_had_ime = false;
-                    state.search_focus_attempts = 0;
+                    hide?;
                 }
                 Ok(())
             });
@@ -1344,4 +1359,26 @@ fn read_usage(env: &mut JNIEnv<'_>, activity: &JObject<'_>, last_24h: bool) -> R
         }
     }
     Ok(Some(usage::screen_seconds(&screen, midnight, now)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::JavaState;
+
+    #[test]
+    fn delayed_ime_insets_after_scroll_do_not_signal_home() {
+        let mut state = JavaState {
+            search_editing: true,
+            ..Default::default()
+        };
+        assert!(!state.search_ime_closed(true));
+        state.stop_search_editing();
+        assert!(!state.search_ime_closed(true));
+        assert!(!state.search_ime_closed(false));
+
+        state.search_editing = true;
+        assert!(!state.search_ime_closed(false));
+        assert!(!state.search_ime_closed(true));
+        assert!(state.search_ime_closed(false));
+    }
 }
