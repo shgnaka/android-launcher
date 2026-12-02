@@ -87,3 +87,6 @@ name = "android.permission.PACKAGE_USAGE_STATS"
 
 [[package.metadata.android.uses_permission]]
 name = "android.permission.BIND_APPWIDGET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_COARSE_LOCATION"

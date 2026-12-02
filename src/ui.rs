@@ -55,6 +55,7 @@ pub struct Launcher {
     providers: Vec<WidgetProvider>,
     query: String,
     location_text: String,
+    location_request: Option<mpsc::Receiver<Result<Location>>>,
     settings_open: bool,
     app_menu: Option<String>,
     pending_reading: Option<String>,
@@ -206,6 +207,7 @@ impl Launcher {
             providers: vec![],
             query: String::new(),
             location_text,
+            location_request: None,
             settings_open: false,
             app_menu: None,
             pending_reading: None,
@@ -433,7 +435,32 @@ impl Launcher {
         self.last_refresh = self.environment.clock.monotonic();
     }
 
+    fn receive_weather_location(&mut self) {
+        let Some(request) = &self.location_request else {
+            return;
+        };
+        let result = match request.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err(anyhow::anyhow!("現在地を取得できませんでした"))
+            }
+        };
+        self.location_request = None;
+        match result {
+            Ok(location) => {
+                self.settings.weather_location = Some(location);
+                self.save();
+                if let Some(location) = &self.settings.weather_location {
+                    self.location_text = format!("{},{}", location.latitude, location.longitude);
+                }
+            }
+            Err(error) => self.error = Some(format!("現在地の取得: {error:#}")),
+        }
+    }
+
     fn receive(&mut self) {
+        self.receive_weather_location();
         for id in self.platform.take_cancelled_widgets() {
             self.settings.widget_ids.retain(|item| *item != id);
             self.settings.widget_names.remove(&id);
@@ -931,12 +958,37 @@ impl Launcher {
         }
         ui.add_space(20.0);
         ui.heading("天気の地域");
+        let locating = self.location_request.is_some();
+        if self.platform.is_android()
+            && ui
+                .add_enabled(
+                    !locating && !self.settings_read_failed,
+                    egui::Button::new("現在地を使う"),
+                )
+                .clicked()
+        {
+            let platform = self.platform.clone();
+            let ctx = ui.ctx().clone();
+            let (tx, rx) = mpsc::channel();
+            self.location_request = Some(rx);
+            self.error = None;
+            std::thread::spawn(move || {
+                let _ = tx.send(platform.current_weather_location());
+                ctx.request_repaint();
+            });
+        }
+        if self.location_request.is_some() {
+            ui.label("現在地を取得中…");
+        }
         ui.label("緯度,経度（例: 35.68,139.76）");
         let mut location = self.location_text.clone();
         self.input(ui, "location", "緯度,経度", &mut location);
         self.location_text = location;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("地域を保存").clicked() {
+            if ui
+                .add_enabled(!locating, egui::Button::new("地域を保存"))
+                .clicked()
+            {
                 match Location::parse(&self.location_text) {
                     Ok(location) => {
                         self.settings.weather_location = Some(location);
@@ -946,7 +998,10 @@ impl Launcher {
                     Err(error) => self.error = Some(error.to_string()),
                 }
             }
-            if ui.button("地域を解除").clicked() {
+            if ui
+                .add_enabled(!locating, egui::Button::new("地域を解除"))
+                .clicked()
+            {
                 self.settings.weather_location = None;
                 self.location_text.clear();
                 self.save();

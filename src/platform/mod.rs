@@ -48,6 +48,9 @@ pub trait Platform: Send + Sync {
     fn set_search_field(&self, _field: Option<SearchField>) {}
     fn poll_search_field(&self) {}
     fn dismiss_keyboard(&self) {}
+    fn current_weather_location(&self) -> Result<crate::weather::Location> {
+        anyhow::bail!("この端末では現在地を取得できません")
+    }
     fn keyboard_inset(&self) -> f32 {
         0.0
     }

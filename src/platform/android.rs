@@ -19,6 +19,8 @@ use std::{
 
 pub type MainThread = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
 pub type WindowInsets = Arc<dyn Fn() -> [f32; 4] + Send + Sync>;
+#[path = "android_location.rs"]
+mod location;
 #[path = "android_media.rs"]
 mod media_bridge;
 #[path = "android_widget_results.rs"]
@@ -414,6 +416,10 @@ impl Platform for AndroidPlatform {
             let intent = intent(env, action)?;
             start(env, activity, &intent)
         })
+    }
+
+    fn current_weather_location(&self) -> Result<crate::weather::Location> {
+        location::current(self)
     }
 
     fn snapshot(&self) -> Result<DeviceSnapshot> {
