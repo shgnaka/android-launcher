@@ -814,6 +814,7 @@ name = "quiet-core-ffi"
 version = "0.1.0"
 dependencies = [
  "quiet-launcher",
+ "tempfile",
  "uniffi",
 ]
 

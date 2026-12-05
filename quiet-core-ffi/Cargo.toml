@@ -11,3 +11,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 quiet-launcher = { path = "..", default-features = false }
 uniffi = "=0.29.4"
+
+[dev-dependencies]
+tempfile = "3"

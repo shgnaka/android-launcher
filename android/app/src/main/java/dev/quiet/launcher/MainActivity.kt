@@ -12,6 +12,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -41,6 +43,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import dev.quiet.core.DeviceInfoCore
 import dev.quiet.core.LauncherApp
 import dev.quiet.core.LauncherCore
 import dev.quiet.core.LauncherException
@@ -50,6 +53,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private lateinit var deviceInfo: DeviceInfoCore
+    private lateinit var externalWidgets: ExternalWidgets
     private var core by mutableStateOf<LauncherCore?>(null)
     private var drawerOpen by mutableStateOf(false)
     private var query by mutableStateOf("")
@@ -58,6 +63,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deviceInfo = DeviceInfoCore(filesDir.resolve("settings.json").path)
+        externalWidgets = ExternalWidgets(this, deviceInfo)
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
@@ -67,6 +74,10 @@ class MainActivity : ComponentActivity() {
                         query = query,
                         core = core,
                         status = status,
+                        deviceInformation = {
+                            DeviceInformation(deviceInfo, this)
+                            WidgetInformation(externalWidgets, this)
+                        },
                         onOpen = ::openDrawer,
                         onClose = ::returnHome,
                         onQuery = { query = it },
@@ -76,6 +87,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        externalWidgets.start()
+    }
+
+    override fun onStop() {
+        externalWidgets.stop()
+        super.onStop()
+    }
+
+    @Deprecated("Routes AppWidgetHost configuration results")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        externalWidgets.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onResume() {
@@ -109,6 +136,7 @@ class MainActivity : ComponentActivity() {
         refresh?.cancel()
         clearCore()
         super.onDestroy()
+        deviceInfo.destroy()
     }
 
     @Suppress("DEPRECATION")
@@ -179,6 +207,7 @@ private fun LauncherScreen(
     query: String,
     core: LauncherCore?,
     status: String?,
+    deviceInformation: @Composable () -> Unit,
     onOpen: () -> Unit,
     onClose: () -> Unit,
     onQuery: (String) -> Unit,
@@ -208,6 +237,7 @@ private fun LauncherScreen(
                 TextButton(onClick = onOpen) { Text("アプリ一覧を開く") }
                 TextButton(onClick = onRequestHome) { Text("標準のホームアプリに設定") }
                 status?.let { Text(it) }
+                Column(Modifier.verticalScroll(rememberScrollState())) { deviceInformation() }
             }
         } else {
             AppDrawer(core, query, status, onQuery, onLaunch)

@@ -1,3 +1,5 @@
+mod device_info;
+
 use quiet_launcher::config::Settings;
 use quiet_launcher::model::AppEntry;
 use quiet_launcher::search::{AppSearch, ReadingSearch};
@@ -17,11 +19,17 @@ pub struct LauncherApp {
 #[derive(Debug, uniffi::Error)]
 pub enum LauncherError {
     SettingsUnreadable,
+    SettingsUnwritable,
+    InvalidWeatherLocation,
 }
 
 impl fmt::Display for LauncherError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("設定を読み込めません")
+        formatter.write_str(match self {
+            Self::SettingsUnreadable => "設定を読み込めません",
+            Self::SettingsUnwritable => "設定を保存できません",
+            Self::InvalidWeatherLocation => "緯度と経度を確認してください",
+        })
     }
 }
 
