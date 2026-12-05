@@ -1,6 +1,8 @@
 # Quiet Launcher
 
-Rust で実装する、テキスト中心の Android ホームアプリです。アプリの独自 Java / Kotlin ソースはありません。`egui` / `eframe` と Android の `NativeActivity` で描画し、Android API は Rust の JNI から呼び出します。Android 標準のクラスや各依存ライブラリは使用します。
+テキスト中心の Android ホームアプリです。現行の配布版は Rust で実装しています。`egui` / `eframe` と Android の `NativeActivity` で描画し、Android API は Rust の JNI から呼び出します。Android 標準のクラスや各依存ライブラリは使用します。
+
+Kotlin / Jetpack Compose と UniFFI を使う Android シェルの試作は、[仕様改訂とビルド手順](docs/android-shell-revision.md)を参照してください。
 
 全体の仕様は [全体要件v1.0](docs/requirements.md) を正本とします。既存の54要件IDを維持し、[受け入れケース52群](docs/acceptance-plan.md) と [固定入力・計測方法](docs/test-fixtures-v1.md) を定めました。外部ウィジェットの最低E2E合格ラインも3点でユーザー確認済みです。仕様の確定は現行APKの全件合格を意味しません。
 

@@ -1,0 +1,13 @@
+[package]
+name = "quiet-core-ffi"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+quiet-launcher = { path = "..", default-features = false }
+uniffi = "=0.29.4"
