@@ -71,7 +71,7 @@ cargo test --locked --manifest-path quiet-core-ffi/Cargo.toml
 更新の事前検査は実 APK のアプリ ID、単一署名者の証明書 SHA-256、増加した `versionCode` を照合する。署名を検証した APK を入力し、端末へのインストールは行わない。
 
 ```sh
-cargo run --locked --no-default-features --example check_update_apk -- \\
+cargo run --locked --no-default-features --example check_update_apk -- \
   /path/to/sdk/build-tools/35.0.0 /path/to/old.apk /path/to/candidate.apk
 ```
 
@@ -81,3 +81,33 @@ cargo run --locked --no-default-features --example check_update_apk -- \\
 - 旧版 0.4.2 のバイナリには `ACCESS_COARSE_LOCATION` がある。Compose 試作 APK を対象にしたバイナリ権限と自動バックアップの A52 試験は両方通過した。
 - 更新の事前検査では、署名済み 0.4.1 から 0.4.2 への組合せが成功し、0.4.2 から別 ID の Compose 試作への組合せが拒否された。
 - UniFFI の Rust テストは 4 件成功。Android Lint は完了し、Gradle のユニットテストは両モジュールともテストソースが無かった。
+
+## Gradle の配布候補
+
+`assembleRelease` は `dev.quiet.launcher` の arm64 用署名なし APK を生成する。試作の debug ビルドの ID は `dev.quiet.launcher.prototype`。更新元 0.4.2 の versionCode は 16778242。基準より大きい値を明示して候補を作る。
+
+```sh
+cd android
+./gradlew :app:assembleRelease -PquietVersionCode=16778243 -PquietVersionName=0.4.3-rc1
+```
+
+署名なし APK を既存の配布証明書に対応する鍵で署名する。秘密鍵は配布ビルドの秘密管理から渡す。署名済み APK を候補 ZIP にまとめ、リポジトリルートで同じ APK を検査する。
+
+```sh
+python3 scripts/check_release_apk.py \
+  /path/to/sdk/build-tools/35.0.0 /path/to/old.apk /path/to/candidate.apk \
+  /path/to/distribution.zip --create-zip
+```
+
+既存の ZIP を検査する場合は `--create-zip` を外す。検査は実 APK の ID・署名・版・SDK・ABI・権限・HOME 宣言・バックアップ設定、16 KiB の APK 配置と ELF のロード境界、および ZIP 内の APK の SHA-256 を扱う。
+
+Compose のホーム設定では、既存形式でのお気に入りの登録・解除・並べ替え、表示項目・明暗・文字倍率を扱う。拡張操作は旧 Rust コアのホーム容量計算を使って拒否できる。Compose の画面寸法・入力・ウィジェットを含む一画面での表示、旧版からの上書き更新、実機性能の受け入れ確認を配布前に行う。
+
+Compose のウィジェット最低ラインを検査するには、未設定の使い捨て Android エミュレーターを起動し、既存の `build_acceptance_fixtures` が生成した `example.widget.description.apk` を使う。エミュレーターで test shell に AppWidget のバインド許可を設定できる状態で実行する。追加許可の操作そのものは別の受け入れ試験で確認する。
+
+```sh
+python3 scripts/check_compose_widget.py --serial emulator-5554 \
+  --apk android/app/build/outputs/apk/debug/app-debug.apk \
+  --fixture target/acceptance-fixtures/example.widget.description.apk \
+  --out target/compose-widget-smoke
+```

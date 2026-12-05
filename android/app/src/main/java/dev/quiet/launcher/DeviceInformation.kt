@@ -27,6 +27,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.quiet.core.DeviceInfoCore
 import dev.quiet.core.DevicePreferences
 import dev.quiet.core.LauncherException
+import dev.quiet.core.HomePreferences
 import dev.quiet.core.WeatherSnapshot
 import dev.quiet.core.ScreenTransition
 import dev.quiet.core.ScreenTransitionEvent
@@ -82,7 +83,7 @@ internal fun readScreenTime(context: Context, last24h: Boolean): ScreenTime {
 }
 
 @Composable
-internal fun DeviceInformation(core: DeviceInfoCore, activity: ComponentActivity) {
+internal fun DeviceInformation(core: DeviceInfoCore, activity: ComponentActivity, home: HomePreferences?) {
     var preferences by remember { mutableStateOf<DevicePreferences?>(null) }
     var weather by remember { mutableStateOf<WeatherSnapshot?>(null) }
     var screenTime by remember { mutableStateOf<ScreenTime>(ScreenTime.Unavailable) }
@@ -93,7 +94,7 @@ internal fun DeviceInformation(core: DeviceInfoCore, activity: ComponentActivity
     var revision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(core, activity, revision) {
+    LaunchedEffect(core, activity, revision, home) {
         activity.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val current = try {
                 withContext(Dispatchers.IO) {
@@ -139,6 +140,7 @@ internal fun DeviceInformation(core: DeviceInfoCore, activity: ComponentActivity
                     is LauncherException.InvalidWeatherLocation -> "緯度と経度を確認してください"
                     is LauncherException.SettingsUnreadable -> "設定を読み込めません"
                     is LauncherException.SettingsUnwritable -> "設定を保存できません"
+                    is LauncherException.HomeDoesNotFit -> "ホームに収まりません"
                 }
             } finally {
                 saving = false

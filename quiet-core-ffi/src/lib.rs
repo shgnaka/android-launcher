@@ -21,6 +21,7 @@ pub enum LauncherError {
     SettingsUnreadable,
     SettingsUnwritable,
     InvalidWeatherLocation,
+    HomeDoesNotFit,
 }
 
 impl fmt::Display for LauncherError {
@@ -29,6 +30,7 @@ impl fmt::Display for LauncherError {
             Self::SettingsUnreadable => "設定を読み込めません",
             Self::SettingsUnwritable => "設定を保存できません",
             Self::InvalidWeatherLocation => "緯度と経度を確認してください",
+            Self::HomeDoesNotFit => "ホームに収まりません",
         })
     }
 }

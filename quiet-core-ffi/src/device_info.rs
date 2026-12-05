@@ -1,4 +1,5 @@
 use quiet_launcher::config::Settings;
+use quiet_launcher::home::HomeLayout;
 use quiet_launcher::runtime::Environment;
 use quiet_launcher::usage::{self, ScreenEvent};
 use quiet_launcher::weather::{Location, WeatherService};
@@ -13,6 +14,27 @@ static SETTINGS_EDITS: Mutex<()> = Mutex::new(());
 pub struct WidgetRegistration {
     pub id: i32,
     pub name: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct HomePreferences {
+    pub favorites: Vec<String>,
+    pub font_percent: u16,
+    pub dark: bool,
+    pub show_weather: bool,
+    pub show_usage: bool,
+    pub show_media: bool,
+}
+
+#[derive(uniffi::Enum)]
+pub enum HomeEdit {
+    ToggleFavorite { component: String },
+    MoveFavorite { component: String, direction: i32 },
+    SetFontPercent { percent: u16 },
+    SetDark { enabled: bool },
+    ShowWeather { enabled: bool },
+    ShowUsage { enabled: bool },
+    ShowMedia { enabled: bool },
 }
 
 #[derive(uniffi::Record)]
@@ -51,6 +73,68 @@ impl DeviceInfoCore {
         Arc::new(Self {
             path,
             weather: Mutex::new(weather),
+        })
+    }
+
+    pub fn home_preferences(&self) -> Result<HomePreferences, LauncherError> {
+        let settings = self.settings()?;
+        Ok(HomePreferences {
+            favorites: settings
+                .visible_favorites()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            font_percent: settings.font_percent,
+            dark: settings.dark,
+            show_weather: settings.show_weather,
+            show_usage: settings.show_usage,
+            show_media: settings.show_media,
+        })
+    }
+
+    pub fn edit_home(
+        &self,
+        edit: HomeEdit,
+        available_height: f32,
+        installed: Vec<String>,
+    ) -> Result<(), LauncherError> {
+        let installed: std::collections::HashSet<_> = installed.into_iter().collect();
+        let layout = |settings: &Settings| HomeLayout {
+            height: available_height,
+            font_percent: settings.font_percent,
+            favorites: settings
+                .visible_favorites()
+                .into_iter()
+                .filter(|id| installed.contains(*id))
+                .count(),
+            widgets: settings.widget_ids.len(),
+            weather: settings.show_weather,
+            usage: settings.show_usage,
+            media: settings.show_media,
+        };
+        self.update_settings(|settings| {
+            let previous = layout(settings);
+            match edit {
+                HomeEdit::ToggleFavorite { component } => {
+                    if installed.contains(&component) && !settings.is_hidden(&component) {
+                        settings.toggle_favorite(&component);
+                    }
+                }
+                HomeEdit::MoveFavorite {
+                    component,
+                    direction,
+                } => settings.move_visible_favorite(&component, direction),
+                HomeEdit::SetFontPercent { percent } => settings.font_percent = percent,
+                HomeEdit::SetDark { enabled } => settings.dark = enabled,
+                HomeEdit::ShowWeather { enabled } => settings.show_weather = enabled,
+                HomeEdit::ShowUsage { enabled } => settings.show_usage = enabled,
+                HomeEdit::ShowMedia { enabled } => settings.show_media = enabled,
+            }
+            let candidate = layout(settings);
+            if candidate.required_height() > previous.required_height() && !candidate.fits() {
+                return Err(LauncherError::HomeDoesNotFit);
+            }
+            Ok(())
         })
     }
 
@@ -137,11 +221,21 @@ impl DeviceInfoCore {
     }
 
     fn edit_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(), LauncherError> {
+        self.update_settings(|settings| {
+            edit(settings);
+            Ok(())
+        })
+    }
+
+    fn update_settings(
+        &self,
+        edit: impl FnOnce(&mut Settings) -> Result<(), LauncherError>,
+    ) -> Result<(), LauncherError> {
         let _guard = SETTINGS_EDITS
             .lock()
             .map_err(|_| LauncherError::SettingsUnwritable)?;
         let mut settings = self.settings()?;
-        edit(&mut settings);
+        edit(&mut settings)?;
         settings
             .save(&self.path)
             .map_err(|_| LauncherError::SettingsUnwritable)
@@ -213,6 +307,52 @@ mod tests {
         assert_eq!(settings.hidden_packages, ["hidden"]);
         assert_eq!(settings.widget_ids, [43]);
         assert!(!settings.widget_names.contains_key(&42));
+    }
+
+    #[test]
+    fn home_edits_preserve_order_and_reject_growth_beyond_the_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let core = DeviceInfoCore::new(path.to_string_lossy().into_owned());
+        let installed = vec!["one/Main".into(), "two/Main".into(), "three/Main".into()];
+        let change = |edit, height| core.edit_home(edit, height, installed.clone());
+
+        for component in ["one/Main", "two/Main"] {
+            change(
+                HomeEdit::ToggleFavorite {
+                    component: component.into(),
+                },
+                393.0,
+            )
+            .unwrap();
+        }
+        change(
+            HomeEdit::MoveFavorite {
+                component: "two/Main".into(),
+                direction: -1,
+            },
+            393.0,
+        )
+        .unwrap();
+        assert_eq!(
+            core.home_preferences().unwrap().favorites,
+            ["two/Main", "one/Main"]
+        );
+        assert!(matches!(
+            change(
+                HomeEdit::ToggleFavorite {
+                    component: "three/Main".into()
+                },
+                393.0
+            ),
+            Err(LauncherError::HomeDoesNotFit)
+        ));
+        assert_eq!(
+            core.home_preferences().unwrap().favorites,
+            ["two/Main", "one/Main"]
+        );
+        change(HomeEdit::ShowMedia { enabled: false }, 393.0).unwrap();
+        assert!(!core.home_preferences().unwrap().show_media);
     }
 
     #[test]

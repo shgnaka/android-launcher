@@ -10,16 +10,30 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "dev.quiet.launcher.prototype"
+        applicationId = "dev.quiet.launcher"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.4.0-compose-prototype"
+        versionCode = providers.gradleProperty("quietVersionCode").map(String::toInt).orElse(16778243).get()
+        versionName = providers.gradleProperty("quietVersionName").orElse("0.4.3-rc1").get()
+        manifestPlaceholders["quietAppLabel"] = "Quiet"
+    }
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".prototype"
+            manifestPlaceholders["quietAppLabel"] = "Quiet (Compose 試作)"
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+        }
+        release {
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
         }
     }
+
+    sourceSets["main"].res.srcDir("../res")
 
     buildFeatures {
         compose = true

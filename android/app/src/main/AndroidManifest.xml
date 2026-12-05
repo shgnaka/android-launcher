@@ -13,7 +13,8 @@
     </queries>
     <application
         android:allowBackup="false"
-        android:label="Quiet (Compose 試作)"
+        android:label="${quietAppLabel}"
+        android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <service android:name=".MediaAccessService" android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
