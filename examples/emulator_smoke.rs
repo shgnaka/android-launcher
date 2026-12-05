@@ -52,6 +52,42 @@ fn timed_output(command: &mut Command, timeout: Duration) -> Result<Output> {
     })
 }
 
+fn qualified_activity(component: &str) -> Option<(&str, String)> {
+    let (package, activity) = component.split_once('/')?;
+    if package.is_empty()
+        || activity.is_empty()
+        || ![package, activity].into_iter().all(|part| {
+            part.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$'))
+        })
+    {
+        return None;
+    }
+    let class = if activity.starts_with('.') {
+        format!("{package}{activity}")
+    } else {
+        activity.to_owned()
+    };
+    Some((package, class))
+}
+
+fn resolve_home(output: &str, package: &str) -> Result<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| qualified_activity(line).is_some_and(|(owner, _)| owner == package))
+        .map(str::to_owned)
+        .with_context(|| format!("no HOME activity resolved for {package}: {}", output.trim()))
+}
+
+fn reports_component(line: &str, component: &str) -> bool {
+    let Some(target) = qualified_activity(component) else {
+        return false;
+    };
+    line.split(|c: char| c.is_whitespace() || matches!(c, '{' | '}'))
+        .any(|token| qualified_activity(token).is_some_and(|candidate| candidate == target))
+}
+
 impl Device {
     fn run(&self, args: &[&str], seconds: u64) -> Result<Output> {
         timed_output(
@@ -84,12 +120,12 @@ impl Device {
         std::fs::write(self.out.join(name), output.stdout)?;
         Ok((width, height))
     }
-    fn assert_launcher_foreground(&self, name: &str) -> Result<()> {
+    fn assert_launcher_foreground(&self, name: &str, component: &str) -> Result<()> {
         let activity = self.text(&["shell", "dumpsys", "activity", "activities"], 30)?;
         std::fs::write(self.out.join(name), &activity)?;
         if !activity.lines().any(|line| {
             (line.contains("ResumedActivity") || line.contains("topResumedActivity"))
-                && line.contains("dev.quiet.launcher/")
+                && reports_component(line, component)
         }) {
             bail!("Quiet is not the resumed activity; see {name}");
         }
@@ -99,7 +135,7 @@ impl Device {
             window
                 .lines()
                 .next()
-                .is_some_and(|line| line.contains("dev.quiet.launcher/android.app.NativeActivity"))
+                .is_some_and(|line| reports_component(line, component))
                 && window.contains("Surface: shown=true")
                 && window.contains("mDrawState=HAS_DRAWN")
         }) {
@@ -114,6 +150,7 @@ fn main() -> Result<()> {
     let mut serial = "emulator-5554".to_owned();
     let mut apk = PathBuf::from("target/emulator/release/apk/quiet-launcher.apk");
     let mut out = PathBuf::from("target/android-smoke");
+    let mut package = "dev.quiet.launcher".to_owned();
     let mut boot_timeout = 900u64;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -122,11 +159,19 @@ fn main() -> Result<()> {
             "--adb" => adb = value.into(),
             "--serial" => serial = value,
             "--apk" => apk = value.into(),
+            "--package" => package = value,
             "--out" => out = value.into(),
             "--boot-timeout" => boot_timeout = value.parse()?,
             _ => bail!("unknown option: {arg}"),
         }
     }
+    anyhow::ensure!(
+        !package.is_empty()
+            && package.split('.').all(|part| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            }),
+        "invalid application ID: {package}"
+    );
     if !serial.starts_with("emulator-") {
         bail!("only emulator serials are accepted");
     }
@@ -174,23 +219,32 @@ fn main() -> Result<()> {
         bail!("install did not report Success: {install}");
     }
     println!("PASS install");
+    let resolved = device.text(
+        &[
+            "shell",
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.HOME",
+            "-p",
+            &package,
+        ],
+        15,
+    )?;
+    std::fs::write(device.out.join("resolved-home.txt"), &resolved)?;
+    let component = resolve_home(&resolved, &package)?;
+
     device.text(&["shell", "input", "keyevent", "KEYCODE_WAKEUP"], 15)?;
     device.text(&["shell", "wm", "dismiss-keyguard"], 15)?;
     device.text(&["logcat", "-c"], 10)?;
-    let launch = device.text(
-        &[
-            "shell",
-            "am",
-            "start",
-            "-W",
-            "-n",
-            "dev.quiet.launcher/android.app.NativeActivity",
-        ],
-        90,
-    )?;
+    let launch = device.text(&["shell", "am", "start", "-W", "-n", &component], 90)?;
     std::fs::write(device.out.join("launch.txt"), launch)?;
     thread::sleep(Duration::from_secs(5));
-    device.assert_launcher_foreground("home-activity.txt")?;
+    device.assert_launcher_foreground("home-activity.txt", &component)?;
     let (width, height) = device.capture("01-home.png")?;
     println!("PASS launch_and_capture ({width}x{height})");
     for (start, end) in [(height * 4 / 5, height / 3), (height * 9 / 20, height / 5)] {
@@ -209,7 +263,7 @@ fn main() -> Result<()> {
         )?;
         thread::sleep(Duration::from_secs(3));
     }
-    device.assert_launcher_foreground("drawer-activity.txt")?;
+    device.assert_launcher_foreground("drawer-activity.txt", &component)?;
     device.capture("02-drawer.png")?;
     println!("PASS swipe_without_accidental_launch");
     // The first Back may dismiss the IME; the next closes the separate drawer.
@@ -238,13 +292,7 @@ fn main() -> Result<()> {
         .unwrap_or("com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher")
         .to_owned();
     device.text(
-        &[
-            "shell",
-            "cmd",
-            "package",
-            "set-home-activity",
-            "dev.quiet.launcher/android.app.NativeActivity",
-        ],
+        &["shell", "cmd", "package", "set-home-activity", &component],
         15,
     )?;
     let home_result = (|| -> Result<()> {
@@ -262,22 +310,24 @@ fn main() -> Result<()> {
             )?;
             device.text(&["shell", "input", "keyevent", "KEYCODE_HOME"], 15)?;
             thread::sleep(Duration::from_secs(3));
-            device.assert_launcher_foreground(&format!("home-return-{iteration}.txt"))?;
+            device
+                .assert_launcher_foreground(&format!("home-return-{iteration}.txt"), &component)?;
         }
         device.capture("08-return-home.png")?;
         Ok(())
     })();
     if home_result.is_err() {
-        let fallback = if previous_home.starts_with("dev.quiet.launcher/") {
-            "com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher"
-        } else {
-            &previous_home
-        };
+        let fallback =
+            if qualified_activity(&previous_home).is_some_and(|(owner, _)| owner == package) {
+                "com.android.launcher3/com.android.launcher3.uioverrides.QuickstepLauncher"
+            } else {
+                &previous_home
+            };
         let _ = device.text(
             &["shell", "cmd", "package", "set-home-activity", fallback],
             15,
         );
-        let _ = device.text(&["shell", "am", "force-stop", "dev.quiet.launcher"], 15);
+        let _ = device.text(&["shell", "am", "force-stop", &package], 15);
     }
     home_result?;
     println!("PASS default_home_return_with_drawn_window (3 cycles)");
@@ -293,7 +343,7 @@ fn main() -> Result<()> {
         device.out.join("summary.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
             "status": "passed", "serial": device.serial, "boot_ready": true, "install": true,
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": env!("CARGO_PKG_VERSION"), "application_id": package, "home_component": component,
             "launch": true, "swipe_keeps_launcher_foreground": true,
             "default_home_return_cycles": 3, "home_window_shown_and_drawn": true,
             "screenshots": ["01-home.png", "02-drawer.png", "08-return-home.png"],
@@ -302,4 +352,45 @@ fn main() -> Result<()> {
     )?;
     println!("PASS smoke; screenshots and logs: {}", device.out.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_legacy_and_compose_home_components() {
+        for component in [
+            "dev.quiet.launcher/android.app.NativeActivity",
+            "dev.quiet.launcher/.MainActivity",
+            "dev.quiet.launcher.prototype/dev.quiet.launcher.MainActivity",
+        ] {
+            let (package, _) = qualified_activity(component).unwrap();
+            let output = format!("priority=0 match=0x108000\n{component}\n");
+            assert_eq!(resolve_home(&output, package).unwrap(), component);
+            assert!(resolve_home(&output, "dev.quiet.other").is_err());
+        }
+        assert!(resolve_home("No activity found", "dev.quiet.launcher").is_err());
+    }
+
+    #[test]
+    fn foreground_checks_match_the_exact_component_in_full_or_short_form() {
+        let home = "dev.quiet.launcher/.MainActivity";
+        assert!(reports_component(
+            "Window{f2 u0 dev.quiet.launcher/dev.quiet.launcher.MainActivity}",
+            home
+        ));
+        assert!(reports_component(
+            "topResumedActivity=ActivityRecord{f2 u0 dev.quiet.launcher/.MainActivity t1}",
+            home
+        ));
+        assert!(!reports_component(
+            "Window{f2 u0 dev.quiet.launcher/.MainActivityExtra}",
+            home
+        ));
+        assert!(!reports_component(
+            "Window{f2 u0 dev.quiet.launcher/android.app.NativeActivity}",
+            home
+        ));
+    }
 }
